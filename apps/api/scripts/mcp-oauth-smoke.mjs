@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
@@ -17,7 +17,8 @@ const client = 'https://chatgpt.com/oauth/client.json'
 const callback = 'https://chatgpt.com/connector_platform_oauth_redirect'
 const owner = '123456789123456789'
 const other = '234567891234567891'
-const scope = 'mcp:dummy'
+const scopes = ['ledger:read', 'ledger:create', 'ledger:update']
+const scope = scopes.join(' ')
 // Both identity endpoints return fake data. Only Worker code, its DBs and its
 // normal Google-login callback run here. No requests reach production.
 const outboundService = (request) => {
@@ -38,9 +39,9 @@ const mf = new Miniflare({
   compatibilityFlags: ['global_fetch_strictly_public'],
   bindings: {
     GOOGLE_CLIENT_ID: 'google-test-client', GOOGLE_CLIENT_SECRET: 'fake-test-secret',
-    APP_ORIGIN: origin, ALLOWED_ORIGINS: origin, MCP_DUMMY_ENABLED: 'true', MCP_DUMMY_OWNER_SUB: owner,
+    APP_ORIGIN: origin, ALLOWED_ORIGINS: origin, MCP_ENABLED: 'true', MCP_OWNER_SUB: owner,
   },
-  d1Databases: ['DB', 'MCP_DUMMY_DB'], kvNamespaces: ['OAUTH_KV'], outboundService,
+  d1Databases: ['DB'], kvNamespaces: ['MCP_OAUTH_KV'], outboundService,
   serviceBindings: { ASSETS: () => new Response('existing app asset') },
 })
 const request = (path, options) => mf.dispatchFetch(new URL(path, origin), { redirect: 'manual', ...options })
@@ -58,11 +59,9 @@ const status = async (promise, expected) => {
 const assertion = (name) => console.log('ok: ' + name)
 try {
   const db = await mf.getD1Database('DB')
-  const dummy = await mf.getD1Database('MCP_DUMMY_DB')
-  await loadSchema(db, 'migrations/0001_init.sql')
-  await loadSchema(db, 'migrations/0006_add_auth_tables.sql')
-  await loadSchema(db, 'migrations/0007_add_allowed_users.sql')
-  await loadSchema(dummy, 'mcp-dummy/schema.sql')
+  for (const migration of (await readdir(new URL('migrations/', root))).filter(name => name.endsWith('.sql')).sort()) {
+    await loadSchema(db, 'migrations/' + migration)
+  }
   const now = new Date().toISOString()
   await db.prepare('INSERT INTO allowed_users (email, role, created_at, updated_at) VALUES (?, ?, ?, ?)')
     .bind('owner@example.test', 'owner', now, now).run()
@@ -94,6 +93,13 @@ try {
   denied.search = auth.search
   denied.searchParams.set('scope', 'ledger:write')
   await status(request(denied.href), 400)
+  denied.search = auth.search
+  denied.searchParams.set('resource', origin + '/entries')
+  await status(request(denied.href), 400)
+  denied.search = auth.search
+  denied.searchParams.set('client_id', 'https://not-chatgpt.example/metadata')
+  await status(request(denied.href), 400)
+  await status(request('/oauth/mcp/not-a-route'), 404)
 
   const start = await status(request(auth.href), 303)
   const resume = start.headers.get('location')
@@ -108,7 +114,10 @@ try {
   const session = loggedIn.headers.getSetCookie()[0].split(';')[0]
   assert.equal(loggedIn.headers.get('location'), new URL(resume, origin).href)
   const page = await status(request(resume, { headers: { Cookie: session } }), 200)
-  const csrf = (await page.text()).match(/name="csrf" value="([a-f0-9-]+)"/)[1]
+  const consent = await page.text()
+  assert.match(consent, /本番の家計簿/)
+  assert.match(consent, /明細を登録する/)
+  const csrf = consent.match(/name="csrf" value="([a-f0-9-]+)"/)[1]
   const approval = { method: 'POST', headers: { Cookie: session, Origin: origin }, body: new URLSearchParams({ csrf, approve: 'yes' }) }
   await status(request(resume, { ...approval, headers: { ...approval.headers, Origin: 'https://not-kakeibo.example' } }), 403)
   const approved = new URL((await status(request(resume, approval), 303)).headers.get('location'))
@@ -123,6 +132,9 @@ try {
       code_verifier: verifier, redirect_uri: callback, resource: origin + '/mcp',
     }),
   }
+  const wrongAudience = new URLSearchParams(exchange.body)
+  wrongAudience.set('resource', origin + '/entries')
+  await status(request(server.token_endpoint, { ...exchange, body: wrongAudience }), 400)
   const token = await (await status(request(server.token_endpoint, exchange), 200)).json()
   assert.equal(token.scope, scope)
   assert.ok(token.access_token)
@@ -132,36 +144,86 @@ try {
     method: 'POST', headers: { Authorization: 'Bearer ' + bearer, 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })
-  const initialize = await (await status(rpc('initialize', { protocolVersion: '2025-06-18' }), 200)).json()
-  assert.equal(initialize.result.protocolVersion, '2025-06-18')
-  const listed = await (await status(rpc('tools/list'), 200)).json()
-  assert.deepEqual(listed.result.tools.map((t) => t.name), ['create_dummy_entry', 'update_dummy_entry', 'read_dummy_entry'])
-  const call = async (name, args) => (await (await status(rpc('tools/call', { name, arguments: args }), 200)).json())
-  const getEntry = async (name, args) => JSON.parse((await call(name, args)).result.content[0].text)
-  const created = await getEntry('create_dummy_entry', { amount: 1000, category: 'test-food' })
-  await getEntry('update_dummy_entry', { id: created.id, amount: 1250, category: 'test-transport' })
-  assert.deepEqual(await getEntry('read_dummy_entry', { id: created.id }), { id: created.id, amount: 1250, category: 'test-transport' })
-  assert.equal((await call('create_dummy_entry', { amount: 1, category: 'not-a-test-category' })).error.code, -32602)
-  assert.equal((await call('read_dummy_entry', { id: randomUUID() })).result.isError, true)
+  const { session: ownerSession } = await (await status(request('/auth/session', { headers: { Cookie: session } }), 200)).json()
+  assert.ok(ownerSession.family_id)
+  const list = await (await status(rpc('tools/list'), 200)).json()
+  assert.equal(list.result.tools.length, 5)
+  const call = async (name, args) => {
+    const envelope = await (await status(rpc('tools/call', { name, arguments: args }), 200)).json()
+    assert.ok(envelope.result, JSON.stringify(envelope))
+    return JSON.parse(envelope.result.content[0].text)
+  }
+  const date = now.slice(0, 10)
+  const created = await call('create_entries', { request_id: randomUUID(), entries: [
+    { date, amount: 123, entry_type: 'expense', category_id: null, memo: 'OAuthの経路をテストする' },
+  ] })
+  const entry = created.results[0].entry
+  assert.equal(entry.amount, 123, JSON.stringify(created))
+  assert.equal((await db.prepare('SELECT family_id,created_by_user_id FROM entries WHERE id = ?')
+    .bind(entry.id).first()).family_id, ownerSession.family_id)
+  assert.equal((await db.prepare('SELECT created_by_user_id FROM entries WHERE id = ?').bind(entry.id).first()).created_by_user_id, owner)
+  const updated = await call('update_entries', { request_id: randomUUID(), entries: [
+    { id: entry.id, version: entry.version, changes: { amount: 456 } },
+  ] })
+  assert.equal(updated.results[0].entry.amount, 456)
+  const read = await call('search_entries', { from: date, to: date, amount: 456 })
+  assert.deepEqual(read.entries.map(row => row.id), [entry.id])
   await status(rpc('tools/list', {}, 'bad-token'), 401)
   await status(request('/entries', { headers: { Authorization: 'Bearer ' + token.access_token } }), 401)
-  assert.equal(await db.prepare("SELECT name FROM sqlite_master WHERE name = 'mcp_dummy_entries'").first(), null)
-  assertion('authenticated create/update/read used only the dedicated dummy database; bearer cannot access normal routes')
+  await status(request('/mcp', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token.access_token, Origin: 'https://not-kakeibo.example' },
+  }), 403)
+  await db.prepare("UPDATE members SET role = 'member' WHERE user_id = ? AND family_id = ?").bind(owner, ownerSession.family_id).run()
+  await status(rpc('tools/list'), 403)
+  await db.prepare("UPDATE members SET role = 'owner' WHERE user_id = ? AND family_id = ?").bind(owner, ownerSession.family_id).run()
+  await db.prepare("UPDATE allowed_users SET family_id = ? WHERE email = ?").bind('different-family', 'owner@example.test').run()
+  await status(rpc('tools/list'), 403)
+  await db.prepare("UPDATE allowed_users SET family_id = ? WHERE email = ?").bind(ownerSession.family_id, 'owner@example.test').run()
+  await status(rpc('tools/list'), 200)
+  assertion('OAuth auth passes only the current owner and authorized family to the ledger; ordinary routes reject its bearer')
 
   await status(request(server.revocation_endpoint, { method: 'POST', body: new URLSearchParams({
     client_id: client, token: token.refresh_token, token_type_hint: 'refresh_token',
   }) }), 200)
   await status(rpc('tools/list'), 401)
   await status(request(server.token_endpoint, exchange), 400)
-  assertion('revoking the refresh token invalidates the access token; reusing the authorization code is rejected')
+
+  auth.searchParams.set('scope', 'ledger:read')
+  const readOnlyStart = await status(request(auth.href), 303)
+  const readOnlyResume = readOnlyStart.headers.get('location')
+  const readOnlyPage = await status(request(readOnlyResume, { headers: { Cookie: session } }), 200)
+  const readOnlyConsent = await readOnlyPage.text()
+  assert.match(readOnlyConsent, /明細・カテゴリ・変更履歴を読み取る/)
+  assert.doesNotMatch(readOnlyConsent, /明細を登録する|明細を修正する/)
+  const readOnlyCsrf = readOnlyConsent.match(/name="csrf" value="([a-f0-9-]+)"/)[1]
+  const readOnlyApproved = new URL((await status(request(readOnlyResume, {
+    ...approval, body: new URLSearchParams({ csrf: readOnlyCsrf, approve: 'yes' }),
+  }), 303)).headers.get('location'))
+  const readOnlyExchange = new URLSearchParams(exchange.body)
+  readOnlyExchange.set('code', readOnlyApproved.searchParams.get('code'))
+  const readOnlyToken = await (await status(request(server.token_endpoint, { ...exchange, body: readOnlyExchange }), 200)).json()
+  const limited = await (await status(rpc('tools/list', {}, readOnlyToken.access_token), 200)).json()
+  assert.equal(readOnlyToken.scope, 'ledger:read')
+  assert.deepEqual(limited.result.tools.map(tool => tool.name), ['list_categories', 'search_entries', 'list_entry_history'])
+  const rejectedWrite = await (await status(rpc('tools/call', {
+    name: 'create_entries', arguments: { request_id: randomUUID(), entries: [{ date, amount: 12, entry_type: 'expense', category_id: null }] },
+  }, readOnlyToken.access_token), 200)).json()
+  assert.equal(rejectedWrite.error.code, -32602)
+  assertion('single-use exchange, token revocation and least-privilege grants work')
 
   await mf.setOptions({
     script: bundle.outputFiles[0].text, modules: true, compatibilityDate: '2026-01-05',
-    bindings: { APP_ORIGIN: origin, MCP_DUMMY_ENABLED: 'true', MCP_DUMMY_OWNER_SUB: owner, DEV_AUTH_BYPASS: 'true' },
-    d1Databases: ['DB', 'MCP_DUMMY_DB'], kvNamespaces: ['OAUTH_KV'],
+    bindings: { APP_ORIGIN: origin, MCP_ENABLED: 'true', MCP_OWNER_SUB: owner, DEV_AUTH_BYPASS: 'true' },
+    d1Databases: ['DB'], kvNamespaces: ['MCP_OAUTH_KV'],
   })
   await status(request('/mcp'), 404)
   await status(request('/.well-known/oauth-authorization-server'), 404)
+  await mf.setOptions({
+    script: bundle.outputFiles[0].text, modules: true, compatibilityDate: '2026-01-05',
+    bindings: { APP_ORIGIN: origin, MCP_ENABLED: 'true', MCP_OWNER_SUB: owner },
+    d1Databases: ['DB'],
+  })
+  await status(request('/mcp'), 404)
   await mf.setOptions({ script: bundle.outputFiles[0].text, modules: true, compatibilityDate: '2026-01-05' })
   await status(request('/mcp'), 404)
   assertion('disabled by default; cannot be enabled with DEV_AUTH_BYPASS')

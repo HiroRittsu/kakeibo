@@ -1,5 +1,5 @@
 import { createApp } from './app'
-import { fetchMcpDummy, isMcpDummyPath } from './mcp-dummy'
+import { fetchMcp, isMcpPath } from './mcp-oauth'
 import type { Bindings } from './types'
 import { cleanupMutationReceipts, generateRecurringEntries, runMonthStartBalanceUpdate } from './shared'
 
@@ -31,8 +31,11 @@ export default {
   fetch: async (request: Request, env: Bindings, ctx: ExecutionContext) => {
     const url = new URL(request.url)
     const pathname = url.pathname
-    if (isMcpDummyPath(pathname)) {
-      return fetchMcpDummy(request, env, ctx)
+    if (isMcpPath(pathname)) {
+      return fetchMcp(request, env, ctx)
+    }
+    if (pathname.startsWith('/oauth/')) {
+      return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } })
     }
     if (isApiPath(pathname)) {
       return app.fetch(request, env, ctx)

@@ -37,7 +37,7 @@ test('an upload without deploy, an ambiguous result, and invalid IDs fail closed
   })
 })
 
-function runDeploy(t, failStep = '', mcpEnabled = 'false', owner = '') {
+function runDeploy(t, failStep = '', mcpEnabled = 'false', owner = '', kv = '1234567890abcdef1234567890abcdef') {
   const dir = mkdtempSync(join(tmpdir(), 'kakeibo-deploy-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   copyFileSync(new URL('../deploy.sh', import.meta.url), join(dir, 'deploy.sh'))
@@ -46,16 +46,19 @@ function runDeploy(t, failStep = '', mcpEnabled = 'false', owner = '') {
   mkdirSync(dirname(fakeNpm), { recursive: true })
   mkdirSync(dirname(wrangler), { recursive: true })
   mkdirSync(join(dir, 'apps', 'api'), { recursive: true })
-  writeFileSync(join(dir, 'apps', 'api', 'wrangler.jsonc'), JSON.stringify({ vars: { MCP_DUMMY_ENABLED: mcpEnabled } }))
+  writeFileSync(join(dir, 'apps', 'api', 'wrangler.jsonc'), JSON.stringify({ vars: { MCP_ENABLED: mcpEnabled } }))
   writeFileSync(wrangler, '#!/bin/sh\nexit 99\n', { mode: 0o755 })
   writeFileSync(fakeNpm, [
     '#!/bin/sh',
     'set -eu',
-    'test -z "$' + '{MCP_DUMMY_OWNER_SUB:-}"',
+    'test -z "$' + '{MCP_OWNER_SUB:-}"',
+    'test -z "$' + '{MCP_OAUTH_KV_ID:-}"',
     'if [ "$2" != deploy ]; then for file in "$RUNNER_TEMP"/kakeibo-mcp-secret.*; do test ! -e "$file" || exit 12; done; fi',
     'if [ "$2" = deploy ] && [ "$MOCK_MCP_ENABLED" = true ]; then',
     '  test "$5" = -- && test "$6" = --secrets-file && test -f "$7"',
     '  test "$(cat -- "$7")" = "$MOCK_EXPECTED_SECRET"',
+    '  test "$8" = --config && test -f "$9"',
+    '  test "$(cat -- "$9")" = "$MOCK_EXPECTED_CONFIG"',
     '  printf "%s:yes\n" "$(stat -c %a -- "$7")" > "$MOCK_SECRET_CHECK"',
     'elif [ "$2" = deploy ]; then',
     '  test "$#" -eq 4',
@@ -70,8 +73,11 @@ function runDeploy(t, failStep = '', mcpEnabled = 'false', owner = '') {
   const environment = {
     PATH: dirname(fakeNpm) + ':' + process.env.PATH,
     CLOUDFLARE_API_TOKEN: 'mock-token', CLOUDFLARE_ACCOUNT_ID: 'mock-account',
-    MCP_DUMMY_OWNER_SUB: owner, RUNNER_TEMP: dir, MOCK_MCP_ENABLED: mcpEnabled,
-    MOCK_EXPECTED_SECRET: JSON.stringify({ MCP_DUMMY_OWNER_SUB: owner }), MOCK_SECRET_CHECK: join(dir, 'secret-check'),
+    MCP_OWNER_SUB: owner, MCP_OAUTH_KV_ID: kv, RUNNER_TEMP: dir, MOCK_MCP_ENABLED: mcpEnabled,
+    MOCK_EXPECTED_CONFIG: JSON.stringify({
+      vars: { MCP_ENABLED: mcpEnabled }, kv_namespaces: [{ binding: 'MCP_OAUTH_KV', id: kv }],
+    }),
+    MOCK_EXPECTED_SECRET: JSON.stringify({ MCP_OWNER_SUB: owner }), MOCK_SECRET_CHECK: join(dir, 'secret-check'),
     WRANGLER_OUTPUT_FILE_PATH: deployOutput, MOCK_NPM_LOG: log, MOCK_NPM_FAIL: failStep,
     MOCK_WRANGLER_RESULT: toLines(upload, deployment).trim(),
   }
@@ -104,12 +110,13 @@ test('a failed migration never deploys the Worker', (t) => {
   assert.deepEqual(steps, ['build:::version', 'migrate:remote:token::'])
 })
 
-test('an enabled MCP uploads only the owner binding via a temporary secret file', (t) => {
+test('an enabled MCP uses temporary deploy configuration and owner secret files', (t) => {
   const { dir, result, steps } = runDeploy(t, '', 'true', '123456789012345678901')
   assert.equal(result.status, 0, result.stderr)
   assert.deepEqual(steps, ['build:::version', 'migrate:remote:token::', 'deploy:token:output:'])
   assert.equal(readFileSync(join(dir, 'secret-check'), 'utf8').trim(), '600:yes')
   assert.equal(readdirSync(dir).some((name) => name.startsWith('kakeibo-mcp-secret.')), false)
+  assert.equal(readdirSync(join(dir, 'apps', 'api')).some((name) => name.startsWith('.kakeibo-mcp-wrangler.')), false)
   assert.doesNotMatch(result.stdout + result.stderr, /123456789012345678901/)
 })
 
@@ -118,7 +125,17 @@ test('missing or invalid enabled owner identity stops before any npm command', (
     const { result, steps } = runDeploy(t, '', 'true', value)
     assert.equal(result.status, 1, result.stderr)
     assert.deepEqual(steps, [])
-    assert.match(result.stderr, /Set the MCP_DUMMY_OWNER_SUB production secret/)
+    assert.match(result.stderr, /Set the MCP_OWNER_SUB production secret/)
     assert.doesNotMatch(result.stderr, /someone@example\.test/)
+  }
+})
+
+test('an enabled MCP without a valid KV ID stops before migrations', (t) => {
+  for (const value of ['', 'invalid-kv-id']) {
+    const { result, steps } = runDeploy(t, '', 'true', '123456789012345678901', value)
+    assert.equal(result.status, 1, result.stderr)
+    assert.deepEqual(steps, [])
+    assert.match(result.stderr, /Set MCP_OAUTH_KV_ID/)
+    assert.doesNotMatch(result.stdout + result.stderr, /invalid-kv-id/)
   }
 })

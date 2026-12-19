@@ -17,7 +17,7 @@ export default defineConfig({
       workbox: {
         // Do not serve SPA fallback for API/auth routes.
         navigateFallbackDenylist: [
-          /^\/oauth\/mcp-dummy\/(authorize|token)(\?|$)/,
+          /^\/oauth(\/|\?|$)/,
           /^\/mcp(\?|$)/,
           /^\/\.well-known\/(oauth-authorization-server|oauth-protected-resource(\/mcp)?)(\?|$)/,
           /^\/(auth|sync|bootstrap|entries|entry-categories|payment-methods|recurring-rules|monthly-balance|monthly-balances|reports|audit-logs|health)(\/|$)/,
