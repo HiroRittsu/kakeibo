@@ -1,54 +1,59 @@
-# workers.dev 統合構成 Runbook（外部ドメインなし）
+# workers.dev でAPIと画面を同じWorkerにまとめる
 
 ## 目的
-`pages.dev` + `workers.dev` 分離構成をやめ、  
-`https://kakeibo.zq1012noza.workers.dev` の単一Workerで
-- API
-- モバイル静的配信（`apps/mobile/dist`）
 
-を同一オリジンで提供する。
+APIと画面（`apps/mobile/dist`）は、`pages.dev` と `workers.dev` に分けず、`https://kakeibo.zq1012noza.workers.dev` の単一Workerから配信されます。
 
 ## 前提
-1. Cloudflareアカウントで Workers が利用可能
-2. D1 `kakeibo` が利用可能
-3. Google OAuth クライアント設定を編集できる
 
-## 実装内容（コード）
-1. Worker名を `kakeibo` に変更
-2. Worker Assets に `../mobile/dist` を設定
-3. fetchハンドラで API ルートはHonoへ、非APIルートはAssetsへ振り分け
-4. SPAルートは `index.html` へフォールバック
+- CloudflareアカウントでWorkersとD1の `kakeibo` データベースを使える。
+- Google OAuthクライアントの設定を編集できる。
 
-## 事前設定（Google OAuth）
-Authorized redirect URI に以下を追加:
+## Workerの設定
+
+1. Workerに `kakeibo` という名前を付けます。
+2. Worker Assetsの配信元に `../mobile/dist` を設定します。
+3. fetchハンドラで、APIへのリクエストはHonoに、それ以外はAssetsに振り分けられます。
+4. SPAのURLに対応するファイルがなければ、`index.html` が返されます。
+
+## Google OAuthの事前設定
+
+OAuthクライアントの「Authorized redirect URI」に次のURLを追加します。
+
 - `https://kakeibo.zq1012noza.workers.dev/auth/google/callback`
 
-旧URLを使っている場合は、切替確認後に削除する。
+旧URLを使っている場合は、新URLでログインできることを確認してから旧URLを削除します。
 
 ## デプロイ
+
+リポジトリのルートで次のコマンドを実行します。
+
 ```bash
 ./deploy.sh
 ```
 
-`deploy.sh` が実行する内容:
-1. D1 migration apply（remote）
-2. モバイルビルド（`VITE_API_BASE_URL` は既定で `https://kakeibo.zq1012noza.workers.dev`）
-3. 統合Workerデプロイ
+スクリプトの実行後、次の変更が順番に反映されます。
+
+1. リモートのD1にマイグレーションが適用されます。
+2. モバイル画面がビルドされます。`VITE_API_BASE_URL` の既定値は `https://kakeibo.zq1012noza.workers.dev` です。
+3. APIと画面が一つのWorkerとしてデプロイされます。
 
 ## 動作確認
-1. `https://kakeibo.zq1012noza.workers.dev/health` が `{"ok":true}` を返す
-2. `https://kakeibo.zq1012noza.workers.dev/` でアプリUIが表示される
-3. iOS SafariでGoogleログインできる
-4. iOS ChromeでGoogleログインできる
-5. `GET /auth/session` が `200` + `session.status=ready` を返す
-6. `/bootstrap` と `/sync` が成功する
 
-## 失敗時の確認ポイント
-1. `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` が Worker `kakeibo` 側に設定済みか
-2. OAuth redirect URI が `kakeibo.zq1012noza.workers.dev` になっているか
-3. `APP_ORIGIN` / `ALLOWED_ORIGINS` が `wrangler.jsonc` の `vars` と一致しているか
+1. `https://kakeibo.zq1012noza.workers.dev/health` にアクセスし、`{"ok":true}` が返ることを確認します。
+2. `https://kakeibo.zq1012noza.workers.dev/` を開き、アプリが表示されることを確認します。
+3. iOSのSafariとChromeで、それぞれGoogleログインできることを確認します。
+4. ログイン後、`GET /auth/session` で `200` と `session.status=ready` が返ることを確認します。
+5. ログイン後、`/bootstrap` と `/sync` の両方が成功することを確認します。
 
-## 切戻し
-1. 旧Workerがある場合、`VITE_API_BASE_URL` を旧URLにして再ビルド
-2. OAuth redirect URI の優先を旧URLへ戻す
-3. 旧Workerを再デプロイ
+## 失敗時に確認すること
+
+1. `GOOGLE_CLIENT_ID` と `GOOGLE_CLIENT_SECRET` をWorker `kakeibo` に設定したか確認します。
+2. Google OAuthの戻り先が「Google OAuthの事前設定」に記載したURLと一致するか確認します。
+3. Workerに設定した `APP_ORIGIN` と `ALLOWED_ORIGINS` が、`wrangler.jsonc` の `vars` と一致するか確認します。
+
+## 元の構成に戻す手順
+
+1. 旧Workerが残っている場合は、`VITE_API_BASE_URL` に旧URLを指定して画面を再ビルドします。
+2. Google OAuthの戻り先を旧URLに戻します。
+3. 旧Workerを再デプロイします。

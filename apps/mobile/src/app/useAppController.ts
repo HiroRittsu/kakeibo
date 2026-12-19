@@ -171,7 +171,7 @@ export const useAppController = () => {
     try {
       await apiFetch('/auth/logout', { method: 'POST' })
     } catch {
-      // ローカルデータ削除を優先するため、サーバーログアウト失敗時も続行する。
+      // サーバーでのログアウトに失敗しても、この端末のデータは削除される。
     }
 
     try {
