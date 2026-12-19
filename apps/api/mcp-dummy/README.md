@@ -1,6 +1,6 @@
 # ダミー専用MCP（Issue #1）
 
-家計簿の所有者が、既存のGoogleログインを使ってChatGPTにダミー明細の操作を許可できるか検証します。機能は初期状態では無効です。承認時の一時データとダミー明細は専用のD1に、MCPトークンは専用のKVに保存されます。実際の明細は参照も変更もできません。ダミー明細で入力できるのは、金額とテストカテゴリだけです。
+家計簿の所有者が、既存のGoogleログインを使ってChatGPTにダミー明細の操作を許可できるか検証します。承認時の一時データとダミー明細は専用のD1に、MCPトークンは専用のKVに保存されます。実際の明細は参照も変更もできません。ダミー明細で入力できるのは、金額とテストカテゴリだけです。
 
 ## ローカル確認
 
@@ -18,16 +18,17 @@ npm run mcp:smoke --workspace api
 - ダミー明細の作成、変更、読み戻しができる。
 - 失効したトークンや、無効化した機能では操作が拒否される。
 
-## レビュー後に有効化する場合
+## 本番でダミー操作を確認する
 
-このPRをマージしただけでは、本番の設定もGoogle Cloudの設定も変わりません。有効化する場合は、次の手順を実行します。
+本番用の専用D1とKVは作成済みです。`apps/api/mcp-dummy/schema.sql` は専用D1だけに適用されています。実際の明細が入っているD1とは別です。
 
-1. 検証専用のD1とKVを作ります。`apps/api/mcp-dummy/schema.sql` は**検証専用のD1だけ**に適用します。家計簿のマイグレーションは `apps/api/migrations/` にあり、この手順では適用しません。
-2. Workerに `MCP_DUMMY_DB` と `OAUTH_KV` を結び付けます。`MCP_DUMMY_OWNER_SUB` に、既存のGoogleログインで確認した所有者のGoogleアカウントID（`sub`、メールアドレスではない）を設定します。この値はリポジトリに書きません。`APP_ORIGIN` は公開HTTPSオリジンに合わせます。`DEV_AUTH_BYPASS=true` の環境では、MCPを有効にできません。
-3. Cloudflareの互換性フラグに `global_fetch_strictly_public` を追加し、`MCP_DUMMY_ENABLED=true` を設定します。このフラグを追加すると、ChatGPTが公開しているOAuthクライアント情報をWorkerから取得できます。`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、Googleログインの戻り先 `/auth/google/callback` は変更しません。
-4. ChatGPTの接続先に、家計簿と同じオリジンの `/mcp` を設定します。承認が必要な新規接続では、必要に応じてGoogleにログインし、家計簿の画面でダミー操作を許可します。ChatGPTには `mcp:dummy` だけを許可します。MCPトークンは家計簿側で発行され、GoogleのトークンはChatGPTに渡されません。
-5. ダミー明細を作成・更新・読み戻しできることと、家計簿のログインと通常画面が引き続き使えることを確認します。
-6. 検証後は `MCP_DUMMY_ENABLED` を解除します。再有効化する際に以前の接続を使わせない場合は、専用KVを新しく割り当てます。アクセストークンは10分で、更新用トークンは最大1時間で期限が切れます。
+1. 所有者が家計簿にGoogleでログインし、[ログイン情報](https://kakeibo.zq1012noza.workers.dev/auth/session)で自分の `session.user.id` を確認します。GitHubの **Settings → Environments → production → Environment secrets** で、`MCP_DUMMY_OWNER_SUB` にそのIDを登録します。メールアドレスは使いません。IDはチャット、リポジトリ、ログに書きません。
+2. [通常のリリース手順](../../../docs/release-from-pr.md)で、`MCP_DUMMY_ENABLED` が文字列 `"true"` の変更を `main` にマージし、リリースPRに `/release` と投稿します。IDが未設定か数字以外を含む場合、ビルドやD1マイグレーションが始まる前にリリースが停止します。既存のGoogle設定とログイン用の戻り先は変更されません。
+3. ChatGPTの接続先に `https://kakeibo.zq1012noza.workers.dev/mcp` を指定し、家計簿の画面でダミー操作を許可します。ダミー明細を作成、更新、読み戻しできることと、通常の家計簿が引き続き使えることを確認します。
+
+## ダミー操作を止める
+
+`apps/api/wrangler.jsonc` の `MCP_DUMMY_ENABLED` を削除するか、`"false"` にします。変更を通常の `/release` で反映すると、MCPにアクセスできなくなります。既存のMCPトークンはアクセストークンが10分、更新用トークンが最大1時間で期限切れになります。すぐに再有効化する場合は、古い接続が使われないよう、ChatGPTの接続を解除して専用KVを更新します。
 
 ## ダミー明細の操作
 
