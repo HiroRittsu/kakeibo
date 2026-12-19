@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
@@ -10,17 +10,6 @@ const bundle = await build({
   entryPoints: [fileURLToPath(new URL('src/index.ts', root))],
   write: false, bundle: true, format: 'esm', conditions: ['workerd'],
   platform: 'browser', external: ['cloudflare:workers'],
-  // Keep this test focused on authorization and routing. The ledger handler
-  // exercises real entries in its own test using a migrated fixture DB.
-  plugins: [{
-    name: 'ledger-auth-fixture',
-    setup(builder) {
-      builder.onResolve({ filter: /^\.\/mcp-tools$/ }, () => ({ path: 'ledger-auth-fixture', namespace: 'test' }))
-      builder.onLoad({ filter: /.*/, namespace: 'test' }, () => ({
-        contents: 'export const handleLedgerMcp = (_request, ctx) => Response.json({ familyId: ctx.familyId, actorUserId: ctx.actorUserId, scopes: ctx.scopes })',
-      }))
-    },
-  }],
 })
 
 const origin = 'https://kakeibo.example'
@@ -70,10 +59,9 @@ const status = async (promise, expected) => {
 const assertion = (name) => console.log('ok: ' + name)
 try {
   const db = await mf.getD1Database('DB')
-  await loadSchema(db, 'migrations/0001_init.sql')
-  await loadSchema(db, 'migrations/0006_add_auth_tables.sql')
-  await loadSchema(db, 'migrations/0007_add_allowed_users.sql')
-  await loadSchema(db, 'migrations/0015_create_mcp_oauth_attempts.sql')
+  for (const migration of (await readdir(new URL('migrations/', root))).filter(name => name.endsWith('.sql')).sort()) {
+    await loadSchema(db, 'migrations/' + migration)
+  }
   const now = new Date().toISOString()
   await db.prepare('INSERT INTO allowed_users (email, role, created_at, updated_at) VALUES (?, ?, ?, ?)')
     .bind('owner@example.test', 'owner', now, now).run()
@@ -158,8 +146,28 @@ try {
   })
   const { session: ownerSession } = await (await status(request('/auth/session', { headers: { Cookie: session } }), 200)).json()
   assert.ok(ownerSession.family_id)
-  const context = await (await status(rpc('tools/list'), 200)).json()
-  assert.deepEqual(context, { familyId: ownerSession.family_id, actorUserId: owner, scopes })
+  const list = await (await status(rpc('tools/list'), 200)).json()
+  assert.equal(list.result.tools.length, 5)
+  const call = async (name, args) => {
+    const envelope = await (await status(rpc('tools/call', { name, arguments: args }), 200)).json()
+    assert.ok(envelope.result, JSON.stringify(envelope))
+    return JSON.parse(envelope.result.content[0].text)
+  }
+  const date = now.slice(0, 10)
+  const created = await call('create_entries', { request_id: randomUUID(), entries: [
+    { date, amount: 123, entry_type: 'expense', category_id: null, memo: 'OAuthの経路をテストする' },
+  ] })
+  const entry = created.results[0].entry
+  assert.equal(entry.amount, 123, JSON.stringify(created))
+  assert.equal((await db.prepare('SELECT family_id,created_by_user_id FROM entries WHERE id = ?')
+    .bind(entry.id).first()).family_id, ownerSession.family_id)
+  assert.equal((await db.prepare('SELECT created_by_user_id FROM entries WHERE id = ?').bind(entry.id).first()).created_by_user_id, owner)
+  const updated = await call('update_entries', { request_id: randomUUID(), entries: [
+    { id: entry.id, version: entry.version, changes: { amount: 456 } },
+  ] })
+  assert.equal(updated.results[0].entry.amount, 456)
+  const read = await call('search_entries', { from: date, to: date, amount: 456 })
+  assert.deepEqual(read.entries.map(row => row.id), [entry.id])
   await status(rpc('tools/list', {}, 'bad-token'), 401)
   await status(request('/entries', { headers: { Authorization: 'Bearer ' + token.access_token } }), 401)
   await status(request('/mcp', {
@@ -195,7 +203,12 @@ try {
   readOnlyExchange.set('code', readOnlyApproved.searchParams.get('code'))
   const readOnlyToken = await (await status(request(server.token_endpoint, { ...exchange, body: readOnlyExchange }), 200)).json()
   const limited = await (await status(rpc('tools/list', {}, readOnlyToken.access_token), 200)).json()
-  assert.deepEqual(limited.scopes, ['ledger:read'])
+  assert.equal(readOnlyToken.scope, 'ledger:read')
+  assert.deepEqual(limited.result.tools.map(tool => tool.name), ['list_categories', 'search_entries', 'list_entry_history'])
+  const rejectedWrite = await (await status(rpc('tools/call', {
+    name: 'create_entries', arguments: { request_id: randomUUID(), entries: [{ date, amount: 12, entry_type: 'expense', category_id: null }] },
+  }, readOnlyToken.access_token), 200)).json()
+  assert.equal(rejectedWrite.error.code, -32602)
   assertion('single-use exchange, token revocation and least-privilege grants work')
 
   await mf.setOptions({
