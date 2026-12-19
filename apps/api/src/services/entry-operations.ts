@@ -1,3 +1,4 @@
+import { commitJournaledEntry, keepJournaledResult, readJournaledResult, type LedgerMutationJournal } from './mcp-entry-journal'
 import type { MutationReceiptRow } from '../types'
 import {
   formatOccurredOn,
@@ -141,12 +142,23 @@ export type EntryMutationInput = {
   payload?: Record<string, unknown> | null
   readPayload?: () => Promise<Record<string, unknown> | null>
   strict?: boolean
-  operationKey?: string
+  journal?: LedgerMutationJournal
 }
 
-const strictConflict = () => respond(jsonError('entry no longer matches the requested version', 409), 409)
+const strictConflict = () => respond({ ...jsonError('entry no longer matches the requested version', 409), code: 'VERSION_CONFLICT' }, 409)
 
 export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Record<string, unknown>; status: number }> {
+  const journal = input.journal
+  if (!journal) return performEntryMutation(input)
+  if (!input.strict || input.method === 'DELETE' || journal.familyId !== input.familyId ||
+      journal.actorUserId !== input.actorUserId) throw new Error('Invalid ledger journal context')
+  const preceding = await readJournaledResult(input.db, journal)
+  if (preceding) return preceding
+  const result = await performEntryMutation(input)
+  return keepJournaledResult(input.db, journal, result)
+}
+
+async function performEntryMutation(input: EntryMutationInput): Promise<{ body: Record<string, unknown>; status: number }> {
   const { db, familyId, actorUserId, method, requestId = null, strict = false } = input
   const id = input.id ?? ''
   if (strict && method === 'DELETE') return respond(jsonError('Unsupported operation'), 400)
@@ -185,7 +197,7 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
       return respond(jsonError('entry_type and amount are required'), 400)
     }
 
-    const id = strict ? (input.operationKey ?? crypto.randomUUID()) : typeof payload.id === 'string' ? payload.id : crypto.randomUUID()
+    const id = strict ? crypto.randomUUID() : typeof payload.id === 'string' ? payload.id : crypto.randomUUID()
     const memo = typeof payload.memo === 'string' ? payload.memo : null
     const occurredAt = typeof payload.occurred_at === 'string' ? payload.occurred_at : nowIso()
     const occurredOn = formatOccurredOn(occurredAt)
@@ -342,7 +354,7 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
     const createdAt = typeof existing?.created_at === 'string' ? existing.created_at : nowIso()
     const updatedAt = nowIso()
 
-    const write = await db
+    const statement = db
       .prepare(
         strict ? 'INSERT INTO entries (id, family_id, entry_type, amount, entry_category_id, payment_method_id, memo, occurred_at, occurred_on, recurring_rule_id, created_by_user_id, created_by_user_name, created_by_avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING' : 'INSERT INTO entries (id, family_id, entry_type, amount, entry_category_id, payment_method_id, memo, occurred_at, occurred_on, recurring_rule_id, created_by_user_id, created_by_user_name, created_by_avatar_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET entry_type = excluded.entry_type, amount = excluded.amount, entry_category_id = excluded.entry_category_id, payment_method_id = excluded.payment_method_id, memo = excluded.memo, occurred_at = excluded.occurred_at, occurred_on = excluded.occurred_on, recurring_rule_id = excluded.recurring_rule_id, created_by_user_id = COALESCE(entries.created_by_user_id, excluded.created_by_user_id), created_by_user_name = COALESCE(entries.created_by_user_name, excluded.created_by_user_name), created_by_avatar_url = COALESCE(entries.created_by_avatar_url, excluded.created_by_avatar_url), updated_at = excluded.updated_at'
       )
@@ -363,8 +375,15 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
         createdAt,
         updatedAt
       )
-      .run()
 
+    if (input.journal) {
+      const result = await commitJournaledEntry(db, input.journal, statement, {
+        id, before: null, startYm: ymFromOccurredOn(occurredOn),
+        actorName: actorProfile.name, actorAvatar: actorProfile.avatar_url,
+      })
+      return result ?? strictConflict()
+    }
+    const write = await statement.run()
     if (strict && write.meta.changes !== 1) return strictConflict()
 
     const previousAmount = typeof existing?.amount === 'number' ? existing.amount : null
@@ -473,13 +492,13 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
       typeof payload.amount === 'number' && Number.isFinite(payload.amount) && payload.amount > 0
         ? Math.round(payload.amount)
         : (existing.amount as number)
-    const memo = typeof payload.memo === 'string' ? payload.memo : (existing.memo as string | null)
+    const memo = typeof payload.memo === 'string' ? payload.memo : strict && payload.memo === null ? null : (existing.memo as string | null)
     const occurredAt = typeof payload.occurred_at === 'string' ? payload.occurred_at : (existing.occurred_at as string)
     const occurredOn = formatOccurredOn(occurredAt)
     const entryCategoryId =
-      typeof payload.entry_category_id === 'string' ? payload.entry_category_id : (existing.entry_category_id as string | null)
+      typeof payload.entry_category_id === 'string' ? payload.entry_category_id : strict && payload.entry_category_id === null ? null : (existing.entry_category_id as string | null)
     const paymentMethodId =
-      typeof payload.payment_method_id === 'string' ? payload.payment_method_id : (existing.payment_method_id as string | null)
+      typeof payload.payment_method_id === 'string' ? payload.payment_method_id : strict && payload.payment_method_id === null ? null : (existing.payment_method_id as string | null)
     const recurringRuleId =
       typeof payload.recurring_rule_id === 'string' ? payload.recurring_rule_id : (existing.recurring_rule_id as string | null)
     const baseUpdatedAt =
@@ -490,11 +509,11 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
           : null
     if (strict && (!baseUpdatedAt || existing.updated_at !== baseUpdatedAt)) return strictConflict()
     const now = nowIso()
-    const updatedAt = strict && existing.updated_at && now <= existing.updated_at
+    const updatedAt = existing.updated_at && now <= existing.updated_at
       ? new Date(Date.parse(existing.updated_at) + 1).toISOString()
       : now
 
-    if (entryCategoryId) {
+    if (entryCategoryId && (!strict || payload.entry_category_id !== undefined || entryType !== existing.entry_type)) {
       const category = await db
         .prepare('SELECT id, family_id, is_archived, merged_to_id, updated_at FROM entry_categories WHERE id = ? AND family_id = ?')
         .bind(entryCategoryId, familyId)
@@ -555,7 +574,7 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
       }
     }
 
-    if (paymentMethodId) {
+    if (paymentMethodId && (!strict || payload.payment_method_id !== undefined)) {
       const paymentMethod = await db
         .prepare('SELECT id, family_id, updated_at FROM payment_methods WHERE id = ? AND family_id = ?')
         .bind(paymentMethodId, familyId)
@@ -580,7 +599,7 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
       }
     }
 
-    if (recurringRuleId) {
+    if (recurringRuleId && !strict) {
       const recurringRule = await db
         .prepare('SELECT id, family_id, is_active, updated_at FROM recurring_rules WHERE id = ? AND family_id = ?')
         .bind(recurringRuleId, familyId)
@@ -645,7 +664,7 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
 
     const softConflict = !!(existing.updated_at && baseUpdatedAt && existing.updated_at !== baseUpdatedAt)
 
-    const write = await db
+    const statement = db
       .prepare(
         'UPDATE entries SET entry_type = ?, amount = ?, entry_category_id = ?, payment_method_id = ?, memo = ?, occurred_at = ?, occurred_on = ?, recurring_rule_id = ?, updated_at = ? WHERE id = ? AND family_id = ?' + (strict ? ' AND updated_at = ?' : '')
       )
@@ -663,8 +682,15 @@ export async function mutateEntry(input: EntryMutationInput): Promise<{ body: Re
         familyId,
         ...(strict ? [baseUpdatedAt] : [])
       )
-      .run()
 
+    if (input.journal) {
+      const result = await commitJournaledEntry(db, input.journal, statement, {
+        id, before: existing, startYm: minYmFromDates(existing.occurred_on as string, occurredOn),
+        actorName: actorProfile.name, actorAvatar: actorProfile.avatar_url,
+      })
+      return result ?? strictConflict()
+    }
+    const write = await statement.run()
     if (strict && write.meta.changes !== 1) return strictConflict()
 
     const previousAmount = typeof existing.amount === 'number' ? existing.amount : amount
