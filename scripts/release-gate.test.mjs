@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { productionBranch, releaseComment, resolveRelease } from './release-gate.mjs'
+import { releaseComment, resolveRelease } from './release-gate.mjs'
 
 const owner = { type: 'User', login: 'HiroRittsu', id: 33301907 }
 const repo = { id: 1127482095, full_name: 'HiroRittsu/kakeibo', owner }
@@ -52,14 +52,8 @@ test('ignoring a request does not query GitHub', async () => {
   assert.equal(await resolveRelease(eventFor({ action: 'edited' }), context, () => assert.fail('Unexpected request')), null)
 })
 
-test('only main by default, or an explicit trusted develop setting', async () => {
-  assert.equal(productionBranch(), 'main')
-  assert.equal(productionBranch(''), 'main')
-  assert.equal(productionBranch('develop'), 'develop')
-  assert.throws(() => productionBranch('feature/test'), /main or develop/)
-  assert.throws(() => productionBranch('Main'), /main or develop/)
-  assert.deepEqual(await resolveRelease(eventFor(), context, mock(example(), tip())), { branch: 'main', sha })
-  assert.deepEqual(await resolveRelease(eventFor(), { ...context, branch: 'develop' }, mock(example('develop'), tip('develop'), 'develop')), { branch: 'develop', sha })
+test('production accepts main only', async () => {
+  assert.deepEqual(await resolveRelease(eventFor(), context, mock(example(), tip())), { sha })
 })
 
 test('open, unmerged, cross-repository and other-target PRs cannot deploy', async () => {
@@ -84,7 +78,7 @@ test('a branch that advanced, wrong ref, or different expected commit cannot dep
   for (const expectedSha of ['', otherSha]) {
     await assert.rejects(resolveRelease(eventFor(), { ...context, expectedSha }, mock(example(), tip())), /changed before deployment/)
   }
-  assert.deepEqual(await resolveRelease(eventFor(), { ...context, expectedSha: sha }, mock(example(), tip())), { branch: 'main', sha })
+  assert.deepEqual(await resolveRelease(eventFor(), { ...context, expectedSha: sha }, mock(example(), tip())), { sha })
 })
 
 test('missing GitHub token or API lookup failure blocks deployment', async () => {

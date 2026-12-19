@@ -7,14 +7,7 @@ const OWNER_ID = 33301907
 const OWNER_LOGIN = 'hirorittsu'
 const SHA = /^[a-f0-9]{40}$/
 const API = 'https://api.github.com'
-
-export const productionBranch = (value) => {
-  const branch = value || 'main'
-  if (branch !== 'main' && branch !== 'develop') {
-    throw new Error('RELEASE_BRANCH must be main or develop')
-  }
-  return branch
-}
+const BRANCH = 'main'
 
 export function releaseComment(event, context) {
   const { action, repository, sender, comment, issue } = event ?? {}
@@ -33,15 +26,15 @@ export function releaseComment(event, context) {
   return issue.number
 }
 
-export function reviewedTip(pr, ref, number, branch) {
+export function reviewedTip(pr, ref, number) {
   if (pr?.number !== number || pr.state !== 'closed' || pr.merged !== true ||
-      pr.base?.ref !== branch || pr.base.repo?.id !== REPO_ID || pr.head?.repo?.id !== REPO_ID ||
+      pr.base?.ref !== BRANCH || pr.base.repo?.id !== REPO_ID || pr.head?.repo?.id !== REPO_ID ||
       typeof pr.merge_commit_sha !== 'string' || !SHA.test(pr.merge_commit_sha)) {
-    throw new Error('Release requires a same-repository PR already merged into ' + branch)
+    throw new Error('Release requires a same-repository PR already merged into ' + BRANCH)
   }
-  if (ref?.ref !== 'refs/heads/' + branch || ref.object?.type !== 'commit' ||
+  if (ref?.ref !== 'refs/heads/' + BRANCH || ref.object?.type !== 'commit' ||
       ref.object.sha !== pr.merge_commit_sha) {
-    throw new Error('The merge is not the current tip of ' + branch)
+    throw new Error('The merge is not the current tip of ' + BRANCH)
   }
   return pr.merge_commit_sha
 }
@@ -49,7 +42,6 @@ export function reviewedTip(pr, ref, number, branch) {
 export async function resolveRelease(event, context, fetchApi = fetch) {
   const number = releaseComment(event, context)
   if (number === null) return null
-  const branch = productionBranch(context.branch)
   if (!context.token) throw new Error('GitHub API token is missing')
   const request = async (path) => {
     const response = await fetchApi(API + '/repos/' + REPO + path, {
@@ -67,13 +59,13 @@ export async function resolveRelease(event, context, fetchApi = fetch) {
   }
 
   const pr = await request('/pulls/' + number)
-  const ref = await request('/git/ref/heads/' + branch)
-  const sha = reviewedTip(pr, ref, number, branch)
+  const ref = await request('/git/ref/heads/' + BRANCH)
+  const sha = reviewedTip(pr, ref, number)
   if (context.expectedSha !== undefined &&
       (!SHA.test(context.expectedSha) || context.expectedSha !== sha)) {
     throw new Error('The release commit changed before deployment')
   }
-  return { branch, sha }
+  return { sha }
 }
 
 async function main() {
@@ -83,7 +75,6 @@ async function main() {
     eventName: process.env.GITHUB_EVENT_NAME,
     repository: process.env.GITHUB_REPOSITORY,
     triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR,
-    branch: process.env.RELEASE_BRANCH,
     token: process.env.GH_TOKEN,
     expectedSha: mode === 'verify' ? (process.env.RELEASE_SHA ?? '') : undefined,
   })
@@ -92,8 +83,8 @@ async function main() {
     console.log('Release comment ignored')
     return
   }
-  if (mode === 'gate') appendFileSync(process.env.GITHUB_OUTPUT, 'sha=' + result.sha + '\nbranch=' + result.branch + '\n')
-  console.log('Verified merge at the current ' + result.branch + ' tip: ' + result.sha)
+  if (mode === 'gate') appendFileSync(process.env.GITHUB_OUTPUT, 'sha=' + result.sha + '\n')
+  console.log('Verified merge at the current main tip: ' + result.sha)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

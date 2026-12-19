@@ -6,9 +6,6 @@ on:
 
 permissions: {}
 
-env:
-  RELEASE_BRANCH: ${{ vars.RELEASE_BRANCH }}
-
 jobs:
   gate:
     name: Verify release request
@@ -26,7 +23,6 @@ jobs:
       pull-requests: read
     outputs:
       sha: ${{ steps.verify.outputs.sha }}
-      branch: ${{ steps.verify.outputs.branch }}
     steps:
       - name: Check out the workflow revision
         uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
@@ -81,12 +77,12 @@ jobs:
       - name: Recheck the reviewed commit and the branch tip
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_BRANCH: ${{ needs.gate.outputs.branch }}
           RELEASE_SHA: ${{ needs.gate.outputs.sha }}
         run: |
           test "$(git -C app rev-parse HEAD)" = "$RELEASE_SHA"
           node release-control/scripts/release-gate.mjs verify
-      - name: Apply migrations, build, and deploy
+      - name: Build, apply migrations, and deploy
+        id: publish
         working-directory: app
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -96,6 +92,13 @@ jobs:
             echo "Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN before releasing." >&2
             exit 1
           fi
-          ./deploy.sh
+          output="$(mktemp -- "$RUNNER_TEMP/kakeibo-wrangler.XXXXXX")"
+          WRANGLER_OUTPUT_FILE_PATH="$output" ./deploy.sh
+          printf 'wrangler_output=%s\n' "$output" >> "$GITHUB_OUTPUT"
+      - name: Record the published Git SHA and Worker version
+        env:
+          RELEASE_SHA: ${{ needs.gate.outputs.sha }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ steps.publish.outputs.wrangler_output }}
+        run: node release-control/scripts/release-summary.mjs
       - name: Check the deployed Worker
         run: curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 15 https://kakeibo.zq1012noza.workers.dev/health
