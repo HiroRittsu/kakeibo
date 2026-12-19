@@ -6,7 +6,7 @@
   "vars": {
     "APP_ORIGIN": "https://kakeibo.zq1012noza.workers.dev",
     "ALLOWED_ORIGINS": "https://kakeibo.zq1012noza.workers.dev,http://127.0.0.1:5173,http://localhost:5173",
-    "MCP_DUMMY_ENABLED": "false"
+    "MCP_ENABLED": "false"
   },
   "assets": {
     "binding": "ASSETS",
@@ -17,11 +17,6 @@
       "binding": "DB",
       "database_name": "kakeibo",
       "database_id": "ca2d9748-8903-4de5-9808-7f686f37abf1"
-    },
-    {
-      "binding": "MCP_DUMMY_DB",
-      "database_name": "kakeibo-mcp-dummy",
-      "database_id": "ccd2ed61-1651-4714-ab47-ff5c49307490"
     }
   ],
   "triggers": {
@@ -31,11 +26,5 @@
   },
   "compatibility_flags": [
     "global_fetch_strictly_public"
-  ],
-  "kv_namespaces": [
-    {
-      "binding": "OAUTH_KV",
-      "id": "3462efdc01ee4926938b73bae43ea8bb"
-    }
   ]
 }

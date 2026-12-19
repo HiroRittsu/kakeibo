@@ -9,7 +9,8 @@
     "migrate:local": "wrangler d1 migrations apply kakeibo --local --persist-to .wrangler/state",
     "migrate:remote": "wrangler d1 migrations apply kakeibo --remote",
     "api:smoke": "node scripts/api-smoke.mjs",
-    "mcp:smoke": "node scripts/mcp-dummy-smoke.mjs"
+    "mcp:smoke": "node scripts/mcp-oauth-smoke.mjs",
+    "mcp:ledger-smoke": "node scripts/mcp-ledger-smoke.mjs"
   },
   "dependencies": {
     "@cloudflare/workers-oauth-provider": "1.5.0",
