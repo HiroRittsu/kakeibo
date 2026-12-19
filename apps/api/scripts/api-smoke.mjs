@@ -158,6 +158,22 @@ const run = async () => {
     throw new Error('expected soft conflict payload')
   }
 
+  await step('entry retries replay without overwriting newer edits', async () => {
+    const receipt = randomUUID()
+    const initial = await request('/entries', { method: 'POST', headers: { 'X-Outbox-Id': receipt }, body: {
+      id: entryId, entry_type: 'expense', amount: 800,
+      entry_category_id: categoryId, payment_method_id: paymentId, occurred_at: now,
+    } })
+    await request('/entries/' + entryId, { method: 'PATCH', body: { amount: 900 } })
+    const replay = await request('/entries', { method: 'POST', headers: { 'X-Outbox-Id': receipt }, body: {
+      id: entryId, entry_type: 'expense', amount: 123,
+    } })
+    const listed = await request('/entries')
+    if (JSON.stringify(replay) !== JSON.stringify(initial) || listed.entries.find((entry) => entry.id === entryId)?.amount !== 900) {
+      throw new Error('entry receipt should replay its prior response and leave the current entry intact')
+    }
+  })
+
   const fatal = await expectStatus(
     'fatal conflict returns 409 with detail',
     '/entries',
