@@ -8,10 +8,9 @@ export type Bindings = {
   APP_ORIGIN?: string
   ALLOWED_ORIGINS?: string
   DEV_AUTH_BYPASS?: string
-  MCP_DUMMY_ENABLED?: string
-  MCP_DUMMY_OWNER_SUB?: string
-  MCP_DUMMY_DB?: D1Database
-  OAUTH_KV?: KVNamespace
+  MCP_ENABLED?: string
+  MCP_OWNER_SUB?: string
+  MCP_OAUTH_KV?: KVNamespace
 }
 
 export type SessionRow = {

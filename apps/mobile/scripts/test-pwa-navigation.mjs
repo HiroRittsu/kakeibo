@@ -21,10 +21,10 @@ assert.ok(Array.isArray(denylist), 'The built service worker must register a nav
 
 const excluded = (url) => denylist.some((pattern) => pattern.test(url))
 for (const url of [
-  '/oauth/mcp-dummy/authorize',
-  '/oauth/mcp-dummy/authorize?client_id=fixture',
-  '/oauth/mcp-dummy/authorize?continue=fixture',
-  '/oauth/mcp-dummy/token',
+  '/oauth/mcp/authorize',
+  '/oauth/mcp/authorize?client_id=fixture',
+  '/oauth/mcp/authorize?continue=fixture',
+  '/oauth/mcp/token',
   '/mcp',
   '/.well-known/oauth-authorization-server',
   '/.well-known/oauth-protected-resource',

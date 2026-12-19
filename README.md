@@ -77,9 +77,9 @@ npm run deploy --prefix apps/api
 
 運用手順の動作確認に加えて、未許可のGoogleアカウントで `auth_error=not_allowed` が表示されることと、ログアウト後にもう一度ログインできることを確認します。
 
-### ダミー専用MCP
+### 家計簿MCP
 
-初期状態では無効です。テスト方法と有効にする手順は [ダミー専用MCP](apps/api/mcp-dummy/README.md) を参照してください。
+初期状態では無効です。テストと有効化の手順は [家計簿MCP](docs/mcp.md) を参照してください。
 
 ## 主要機能
 

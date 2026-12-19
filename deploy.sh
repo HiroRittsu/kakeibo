@@ -21,14 +21,19 @@ if [[ ! -x "$WRANGLER_BIN" ]]; then
   exit 1
 fi
 
-mcp_owner_sub="${MCP_DUMMY_OWNER_SUB:-}"
-unset MCP_DUMMY_OWNER_SUB
+mcp_owner_sub="${MCP_OWNER_SUB:-}"
+mcp_kv_id="${MCP_OAUTH_KV_ID:-}"
+unset MCP_OWNER_SUB MCP_OAUTH_KV_ID
 
 # Read the setting from the checked-out release commit, not the workflow branch.
 # Keep wrangler.jsonc valid JSON so Node and Wrangler read the same value.
-mcp_dummy_enabled="$(node -e 'const config = JSON.parse(require("node:fs").readFileSync("apps/api/wrangler.jsonc", "utf8")); process.stdout.write(String(config.vars?.MCP_DUMMY_ENABLED === "true"))')"
-if [[ "$mcp_dummy_enabled" == true && ! "$mcp_owner_sub" =~ ^[0-9]{1,64}$ ]]; then
-  echo "Set the MCP_DUMMY_OWNER_SUB production secret to the owner's Google account ID." >&2
+mcp_enabled="$(node -e 'const config = JSON.parse(require("node:fs").readFileSync("apps/api/wrangler.jsonc", "utf8")); process.stdout.write(String(config.vars?.MCP_ENABLED === "true"))')"
+if [[ "$mcp_enabled" == true && ! "$mcp_owner_sub" =~ ^[0-9]{1,64}$ ]]; then
+  echo "Set the MCP_OWNER_SUB production secret to the owner's Google account ID." >&2
+  exit 1
+fi
+if [[ "$mcp_enabled" == true && ! "$mcp_kv_id" =~ ^[a-f0-9]{32}$ ]]; then
+  echo "Set MCP_OAUTH_KV_ID to the dedicated production KV namespace ID." >&2
   exit 1
 fi
 
@@ -46,13 +51,23 @@ echo "[2/4] Apply remote D1 migrations"
 
 echo "[3/4] Deploy unified Worker (API + mobile assets)"
 deploy_args=()
-if [[ "$mcp_dummy_enabled" == true ]]; then
+if [[ "$mcp_enabled" == true ]]; then
   mcp_secrets_file="$(mktemp -- "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kakeibo-mcp-secret.XXXXXX")"
-  trap 'rm -f -- "$mcp_secrets_file"' EXIT
-  MCP_DUMMY_OWNER_SUB="$mcp_owner_sub" node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ MCP_DUMMY_OWNER_SUB: process.env.MCP_DUMMY_OWNER_SUB }), { mode: 0o600 })' "$mcp_secrets_file"
-  deploy_args+=(-- --secrets-file "$mcp_secrets_file")
+  mcp_config_file=""
+  trap 'rm -f -- "$mcp_secrets_file"; if [[ -n "$mcp_config_file" ]]; then rm -f -- "$mcp_config_file"; fi' EXIT
+  mcp_config_file="$(mktemp --suffix=.jsonc -- "$ROOT_DIR/apps/api/.kakeibo-mcp-wrangler.XXXXXX")"
+  MCP_OAUTH_KV_ID="$mcp_kv_id" node -e '
+    const fs = require("node:fs");
+    const config = JSON.parse(fs.readFileSync("apps/api/wrangler.jsonc", "utf8"));
+    config.kv_namespaces = [...(config.kv_namespaces ?? []), {
+      binding: "MCP_OAUTH_KV", id: process.env.MCP_OAUTH_KV_ID
+    }];
+    fs.writeFileSync(process.argv[1], JSON.stringify(config), { mode: 0o600 });
+  ' "$mcp_config_file"
+  MCP_OWNER_SUB="$mcp_owner_sub" node -e 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({ MCP_OWNER_SUB: process.env.MCP_OWNER_SUB }), { mode: 0o600 })' "$mcp_secrets_file"
+  deploy_args+=(-- --secrets-file "$mcp_secrets_file" --config "$mcp_config_file")
 fi
-unset mcp_owner_sub
+unset mcp_owner_sub mcp_kv_id
 npm run deploy --prefix apps/api "${deploy_args[@]}"
 
 echo "[4/4] Check endpoint"
