@@ -845,7 +845,7 @@ export const syncOutbox = async (): Promise<SyncResult> => {
   inFlightSync = (async () => {
     let result = await runSyncCycle()
 
-    // 同期中に新規enqueueされた場合は完了後に1回だけ再実行する。
+    // 同期中に変更が追加された場合は、現在の同期が終わってから1回だけ再実行される。
     if (rerunRequested && result.ok) {
       rerunRequested = false
       const rerunResult = await runSyncCycle()
