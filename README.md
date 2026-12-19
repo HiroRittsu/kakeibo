@@ -73,6 +73,10 @@ npm run deploy --prefix apps/api
 2. `apps/mobile/dist` を Worker Assets として同じWorkerから配信する
 3. APIは同一オリジン（`/auth`, `/sync`, `/entries` など）で処理する
 
+### テスト専用MCP
+
+既定で無効。確認手順、認可の仕組み、ダミーDB分離は [ダミー専用MCP](apps/api/mcp-dummy/README.md) を参照。
+
 ### OAuth設定（Google Cloud）
 1. OAuthクライアントの Authorized redirect URI に `https://kakeibo.zq1012noza.workers.dev/auth/google/callback` を追加
 2. 旧URLを使っている場合は切替確認後に削除する
