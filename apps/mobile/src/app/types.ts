@@ -96,7 +96,7 @@ export type ReportSummary = {
   expense: number
 }
 
-export type ReportEntry = Pick<Entry, 'entry_type' | 'amount' | 'entry_category_id' | 'occurred_at'>
+export type ReportEntry = Pick<Entry, 'entry_type' | 'amount' | 'entry_category_id' | 'occurred_at' | 'occurred_on'>
 
 export type CategoryTotal = {
   id: string

@@ -8,7 +8,7 @@ import { formatAmount } from '../../../shared/utils/format'
 import { getCategoryIcon } from '../../../shared/icons/materialIcon'
 import { getPaymentColor, getPaymentIcon } from '../../../shared/utils/payment'
 import { getEntryDateKey } from '../../../shared/utils/date'
-import type { EntryCategory, PaymentMethod } from '../../../types'
+import type { Entry, EntryCategory, PaymentMethod } from '../../../types'
 import type { EntryListItem } from '../../entries/types'
 
 type HistoryStyleGroup = {
@@ -50,6 +50,7 @@ type HistoryStyleGroupedEntriesProps = {
   categoryMap: Map<string, EntryCategory>
   paymentMap: Map<string, PaymentMethod>
   emptyMessage: string
+  onEdit?: (entry: Entry) => void
   metaBuilder?: (entry: EntryListItem) => string | null
 }
 
@@ -58,6 +59,7 @@ export const HistoryStyleGroupedEntries = ({
   categoryMap,
   paymentMap,
   emptyMessage,
+  onEdit,
   metaBuilder,
 }: HistoryStyleGroupedEntriesProps) => {
   const groups = useMemo(() => buildHistoryStyleGroups(entries), [entries])
@@ -82,7 +84,7 @@ export const HistoryStyleGroupedEntries = ({
             getCategoryIcon={getCategoryIcon}
             getPaymentIcon={getPaymentIcon}
             getPaymentColor={getPaymentColor}
-            readOnly
+            onEdit={onEdit}
             showCreatorBadge
             metaBuilder={metaBuilder}
           />

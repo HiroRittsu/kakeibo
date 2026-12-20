@@ -106,6 +106,7 @@ export const appReducer = (state: AppState, action: AppAction): AppState => {
           nav: {
             ...state.nav,
             page: state.nav.returnPage,
+            returnPage: state.nav.returnPage === 'report-category-entities' ? 'main' : state.nav.returnPage,
             activeTab: state.nav.returnPage === 'main' ? state.nav.returnTab : state.nav.activeTab,
           },
           context: { ...state.context, entrySeed: null },
