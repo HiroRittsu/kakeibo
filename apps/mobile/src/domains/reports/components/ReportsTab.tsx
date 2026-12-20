@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import dayjs from 'dayjs'
-import { useReportsState } from '../hooks/useReportsState'
+import type { useReportsState } from '../hooks/useReportsState'
 import { CATEGORY_COLORS, CARRYOVER_CATEGORY_ID } from '../../../shared/constants'
 import styles from '../../../shared/styles/App.module.css'
 import { createStyleCx } from '../../../shared/utils/cx'
@@ -15,14 +15,15 @@ import type { ReportData, ReportEntry } from '../../../app/types'
 const scx = createStyleCx(styles)
 
 type ReportsTabProps = {
+  controls: ReturnType<typeof useReportsState>
   entries: Entry[]
   categories: EntryCategory[]
   monthlyBalanceMap: Map<string, MonthlyBalance>
   onOpenCategoryEntities: (seed: ReportCategoryEntitySeed) => void
 }
 
-export const ReportsTab = ({ entries, categories, monthlyBalanceMap, onOpenCategoryEntities }: ReportsTabProps) => {
-  const { state, dispatch } = useReportsState()
+export const ReportsTab = ({ controls, entries, categories, monthlyBalanceMap, onOpenCategoryEntities }: ReportsTabProps) => {
+  const { state, dispatch } = controls
 
   const rangeUnit = state.range === 'week' ? 'week' : state.range === 'year' ? 'year' : 'month'
   const baseDate = useMemo(() => dayjs().add(state.reportOffset, rangeUnit), [state.reportOffset, rangeUnit])
@@ -56,6 +57,7 @@ export const ReportsTab = ({ entries, categories, monthlyBalanceMap, onOpenCateg
           amount,
           entry_category_id: CARRYOVER_CATEGORY_ID,
           occurred_at: occurredAt,
+          occurred_on: month.format('YYYY-MM-01'),
         }
       })
       .filter((item): item is ReportEntry => item !== null)

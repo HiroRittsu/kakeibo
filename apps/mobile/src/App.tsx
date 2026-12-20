@@ -11,10 +11,30 @@ import { ReportCategoryEntitiesPage } from './domains/reports/components/ReportC
 import { PaymentMethodEntitiesPage } from './domains/balance/components/PaymentMethodEntitiesPage'
 import { AppLayout } from './app/AppLayout'
 import { useAppController } from './app/useAppController'
+import { useReportsState } from './domains/reports/hooks/useReportsState'
+import type { Entry } from './types'
 
 export default function App() {
   const controller = useAppController()
   const { state, viewModel, actions } = controller
+  const reportControls = useReportsState()
+
+  const openEntryEditor = (entry: Entry) =>
+    actions.navigation.handleOpenEntryInput({
+      id: entry.id,
+      entryType: entry.entry_type,
+      amount: entry.amount,
+      entryCategoryId: entry.entry_category_id,
+      paymentMethodId: entry.payment_method_id,
+      memo: entry.memo,
+      occurredAt: entry.occurred_at,
+      createdAt: entry.created_at,
+      updatedAt: entry.updated_at,
+      recurringRuleId: entry.recurring_rule_id,
+      createdByUserId: entry.created_by_user_id ?? null,
+      createdByUserName: entry.created_by_user_name ?? null,
+      createdByAvatarUrl: entry.created_by_avatar_url ?? null,
+    })
 
   if (state.session.authStatus !== 'ready') {
     return <AuthScreen status={state.session.authStatus} onLogin={actions.auth.handleLogin} error={state.session.authError} />
@@ -71,30 +91,12 @@ export default function App() {
           defaultEntryType={state.context.preferredEntryType}
           defaultPaymentMethodId={viewModel.orderedPaymentMethods[0]?.id ?? null}
           onOpenEntryInput={actions.navigation.handleOpenEntryInput}
-          onEdit={(entry) =>
-            actions.navigation.handleOpenEntryInput(
-              {
-                id: entry.id,
-                entryType: entry.entry_type,
-                amount: entry.amount,
-                entryCategoryId: entry.entry_category_id,
-                paymentMethodId: entry.payment_method_id,
-                memo: entry.memo,
-                occurredAt: entry.occurred_at,
-                createdAt: entry.created_at,
-                updatedAt: entry.updated_at,
-                recurringRuleId: entry.recurring_rule_id,
-                createdByUserId: entry.created_by_user_id ?? null,
-                createdByUserName: entry.created_by_user_name ?? null,
-                createdByAvatarUrl: entry.created_by_avatar_url ?? null,
-              },
-              'history'
-            )
-          }
+          onEdit={openEntryEditor}
         />
       )}
       {state.nav.page === 'main' && state.nav.activeTab === 'reports' && (
         <ReportsTab
+          controls={reportControls}
           entries={viewModel.entries}
           categories={viewModel.entryCategories}
           monthlyBalanceMap={viewModel.monthlyBalanceMap}
@@ -161,7 +163,8 @@ export default function App() {
           seed={state.context.reportCategorySeed}
           entries={viewModel.entries}
           categoryMap={viewModel.categoryMap}
-          paymentMethods={viewModel.orderedPaymentMethods}
+          paymentMap={viewModel.paymentMap}
+          onEdit={openEntryEditor}
         />
       )}
       {state.nav.page === 'payment-method-entities' && state.context.paymentMethodSeed && (

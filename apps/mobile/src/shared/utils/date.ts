@@ -1,5 +1,5 @@
 import dayjs from 'dayjs'
-import type { DayCell, DayTotals, HistoryItem } from '../../app/types'
+import type { DayCell, DayTotals } from '../../app/types'
 import type { Entry } from '../../types'
 
 export const getYmFromDate = (value: string) => value.slice(0, 7)
@@ -42,7 +42,7 @@ export const toTokyoDateString = (value: string) => {
   return tokyo.toISOString().slice(0, 10)
 }
 
-export const getEntryDateKey = (entry: Entry | HistoryItem) => entry.occurred_on ?? toTokyoDateString(entry.occurred_at)
+export const getEntryDateKey = (entry: Pick<Entry, 'occurred_on' | 'occurred_at'>) => entry.occurred_on ?? toTokyoDateString(entry.occurred_at)
 
 export const buildCalendar = (month: dayjs.Dayjs, totals: Map<string, DayTotals>) => {
   const start = month.startOf('month')

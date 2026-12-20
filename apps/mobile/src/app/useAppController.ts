@@ -315,9 +315,10 @@ export const useAppController = () => {
 
   const handleOpenEntryInput = useCallback(
     (seed: EntryInputSeed, tab: TabKey = state.nav.activeTab) => {
-      dispatch(openEntryInput(seed, tab, resolveReturnPage()))
+      const returnPage = state.nav.page === 'report-category-entities' ? state.nav.page : resolveReturnPage()
+      dispatch(openEntryInput(seed, tab, returnPage))
     },
-    [resolveReturnPage, state.nav.activeTab]
+    [resolveReturnPage, state.nav.activeTab, state.nav.page]
   )
 
   const handleOpenReportCategoryEntities = useCallback((seed: ReportCategoryEntitySeed) => {
